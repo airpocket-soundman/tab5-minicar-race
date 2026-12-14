@@ -1,0 +1,51 @@
+cc -O2 -std=c11 -Wall -Wextra -D_GNU_SOURCE -o test_runner test_main.c ../firmware/main/race_core.c ../firmware/main/render.c ../firmware/main/link_proto.c ../firmware/main/hid_gamepad.c -lm
+./test_runner
+[course + autopilot race]
+  course length 1975.6 m, 987 pts, 406 colliders
+  ok   course length sane
+  finished=1 ticks=4654 (77.6 s) best_lap=74.57 max_lat_g=0.81 min_roll_in_right_turn=-3.47 deg final_dist=1.9 m
+  ok   autopilot completes 1-lap race (countdown->finish)
+  ok   lap time sane
+  ok   roll leans outward (opposite steering)
+[off-course spatial driving]
+  max_dist_from_centreline=53.5 m saw_grass=1 v=0.1 m/s
+  ok   car can leave the course
+  ok   grass surface detected off-course
+[seam projection consistency]
+  width=640 seam lateral scale=20.1600 px/m max_x_err=0.000000 px
+  ok   front/flat x identical at seam
+  width=1280 seam lateral scale=40.3200 px/m max_x_err=0.000000 px
+  ok   front/flat x identical at seam
+  width=733 seam lateral scale=23.0895 px/m max_x_err=0.000000 px
+  ok   front/flat x identical at seam
+  flat seam y=0.000 (want 0), front seam y=360.000 (want 360)
+  ok   seam rows at screen edges
+  ok   minicar anchor fixed at flat screen centre
+[link protocol]
+  packet size=36 bytes
+  ok   packet <= 40 bytes
+  ok   decode ok
+  round-trip px=123.45 py=-67.89 yaw=1.234 v=23.4 lap=2 tick=123456
+  ok   round-trip values
+  ok   CRC rejects corrupted packet
+  ok   auto negotiation complementary
+  ok   preference negotiation complementary
+  ok   conflicting prefs resolved by boot_id
+  serialization at 2000000 baud: 0.180 ms, bandwidth 2160 B/s at 60 Hz
+  ok   serialization latency < 0.5 ms
+[hid gamepad parse/decode]
+  fields=23 report_id=1
+  ok   descriptor field count
+  ok   decode ok
+  steer=1.00 throttle=0.50 brake=0.00 btnA=1 btnStart=1
+  ok   full-right stick -> steer +1
+  ok   RT half -> throttle 0.5
+  ok   buttons decoded
+  ok   wrong report ID rejected
+[renderer benchmark, host CPU - indicative only]
+  640x360  flat 0.679 ms/frame, front 0.594 ms/frame
+  1280x720 flat 1.413 ms/frame, front 1.127 ms/frame
+  (host x86; ESP32-P4 will differ - see docs/design.md budget)
+  ok   640x360 within 60fps budget on host
+
+ALL TESTS PASSED

@@ -1,0 +1,7 @@
+dependencies:
+  idf: ">=5.4"
+  # Tab5 BSP: panel detection (ILI9881C/ST7123/ST7121), IO expanders.
+  # Pin a version at bring-up and verify the API used in display_tab5.c.
+  espressif/m5stack_tab5: "*"
+  # USB host HID class driver for the gamepad.
+  espressif/usb_host_hid: "*"

@@ -1,0 +1,46 @@
+menu "Tab5 minicar race"
+
+config TAB5_RACE_USE_BSP
+    bool "Use espressif/m5stack_tab5 BSP for display"
+    default y
+    help
+        Panel bring-up (ILI9881C/ST7123/ST7121 detection, IO expanders,
+        backlight) via the BSP component. Disable for headless
+        sim/link bring-up with serial log only.
+
+config TAB5_RACE_USE_PPA
+    bool "Use PPA SRM for 2x upscale"
+    depends on TAB5_RACE_USE_BSP
+    default y
+    help
+        ESP32-P4 Pixel Processing Accelerator scale-rotate-mirror
+        upscales the 640x360 render buffer to 1280x720.
+        Falls back to CPU upscale if unavailable.
+
+config TAB5_RACE_USE_USB_HID
+    bool "USB host HID gamepad (flat unit)"
+    default y
+    help
+        Requires espressif/usb_host_hid component. Disable to build
+        without USB host (touch/autopilot only).
+
+config TAB5_RACE_LINK_BAUD
+    int "Port A UART link baud rate"
+    default 2000000
+    range 115200 5000000
+    help
+        Inter-Tab5 state link. 36-byte packets at 60 Hz need only
+        ~22 kbit/s; 2 Mbps keeps serialization latency at 0.18 ms.
+
+choice TAB5_RACE_ROLE_PREF
+    prompt "Default role preference (NVS overrides)"
+    default TAB5_RACE_ROLE_AUTO
+    config TAB5_RACE_ROLE_AUTO
+        bool "Auto (negotiate)"
+    config TAB5_RACE_ROLE_FLAT
+        bool "Prefer FLAT"
+    config TAB5_RACE_ROLE_FRONT
+        bool "Prefer FRONT"
+endchoice
+
+endmenu
