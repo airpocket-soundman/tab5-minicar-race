@@ -1,7 +1,11 @@
 dependencies:
-  idf: ">=5.4"
+  idf: ">=5.4,<6.0"
   # Tab5 BSP: panel detection (ILI9881C/ST7123/ST7121), IO expanders.
-  # Pin a version at bring-up and verify the API used in display_tab5.c.
-  espressif/m5stack_tab5: "*"
+  # Pinned to the set known to build on ESP-IDF v5.5.2. Unpinned
+  # esp_lvgl_port 2.9.x does not compile there (uses DPI callback
+  # on_frame_buf_complete, absent in 5.5.2).
+  espressif/m5stack_tab5: "1.3.2"
+  espressif/esp_lvgl_port: "2.6.2"
+  lvgl/lvgl: "9.2.2"
   # USB host HID class driver for the gamepad.
-  espressif/usb_host_hid: "*"
+  espressif/usb_host_hid: "1.2.1"

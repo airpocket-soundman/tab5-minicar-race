@@ -2,10 +2,12 @@
  *
  * Strategy:
  *  - Render into one of two PSRAM buffers at RENDER_W x RENDER_H.
- *  - Present: PPA scale-rotate-mirror (SRM) 2x upscale into the DPI
- *    panel framebuffer when CONFIG_TAB5_RACE_USE_PPA is set and the
- *    render size is exactly half the panel; otherwise CPU upscale.
- *  - Panel bring-up via espressif/m5stack_tab5 BSP. If the BSP
+ *  - Present: PPA scale-rotate-mirror (SRM) 2x upscale + 90 degree
+ *    rotation into the natively portrait (720x1280) panel buffer when
+ *    CONFIG_TAB5_RACE_USE_PPA is set and the render size is exactly
+ *    half the panel; otherwise CPU upscale+rotate.
+ *  - Panel bring-up via espressif/m5stack_tab5 BSP raw-panel API
+ *    (bsp_display_new_with_handles, no LVGL). If the BSP
  *    component is not present (CONFIG_TAB5_RACE_USE_BSP unset), the
  *    display layer is a no-op stub so the rest of the firmware still
  *    builds and runs (useful for link/sim bring-up over serial log).
@@ -35,7 +37,7 @@ static ppa_client_handle_t s_ppa_srm = NULL;
 
 bool display_init(void) {
     for (int i = 0; i < 2; i++) {
-        s_fb[i] = heap_caps_malloc(RENDER_W * RENDER_H * sizeof(uint16_t),
+        s_fb[i] = heap_caps_aligned_alloc(128, RENDER_W * RENDER_H * sizeof(uint16_t),
                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!s_fb[i]) {
             ESP_LOGE(TAG, "framebuffer alloc failed");
@@ -44,29 +46,27 @@ bool display_init(void) {
         memset(s_fb[i], 0, RENDER_W * RENDER_H * sizeof(uint16_t));
     }
 #if CONFIG_TAB5_RACE_USE_BSP
-    /* TODO(bring-up): verify BSP API against pinned component version.
-     * Expected sequence (from BSP docs / factory firmware):
-     *   bsp_i2c_init() -> IO expander setup -> bsp_display_start...()
-     * The BSP's bsp_display_start_with_config() is documented to
-     * handle panel detection (ILI9881C/ST7123/ST7121), DSI setup and
-     * backlight. We request no LVGL: we draw raw framebuffers. */
-    bsp_display_cfg_t cfg = {
-        .lvgl_port_cfg = ESP_LVGL_PORT_INIT_CONFIG(),
-        .buffer_size = TAB5_PANEL_W * TAB5_PANEL_H,
-        .double_buffer = true,
-        .flags = { .buff_dma = true, .buff_spiram = true, .sw_rotate = false },
+    /* Raw-panel path, no LVGL: bsp_display_new_with_handles() (BSP
+     * 1.3.x) enables the LCD feature on the IO expander, the backlight
+     * PWM and the DSI PHY LDO, then detects the panel (ILI9881C/ST7123/
+     * ST7121) and creates a DPI panel. We draw raw framebuffers. */
+    bsp_display_config_t cfg = {
+        .dsi_bus = {
+            .phy_clk_src = MIPI_DSI_PHY_CLK_SRC_DEFAULT,
+            .lane_bit_rate_mbps = BSP_LCD_MIPI_DSI_LANE_BITRATE_MBPS,
+        },
     };
-    /* NOTE: if the BSP insists on starting LVGL, either let it (unused)
-     * or switch to the lower-level bsp_display_new() path. Decide at
-     * bring-up; do not guess register-level init here. */
-    lv_disp_t *disp = bsp_display_start_with_config(&cfg);
-    if (!disp) {
-        ESP_LOGE(TAG, "BSP display start failed");
+    bsp_lcd_handles_t h;
+    if (bsp_display_new_with_handles(&cfg, &h) != ESP_OK) {
+        ESP_LOGE(TAG, "BSP display init failed");
         return false;
     }
-    s_panel = bsp_display_get_panel_handle();
+    s_panel = h.panel;
+    esp_lcd_panel_disp_on_off(s_panel, true);
     bsp_display_backlight_on();
-    ESP_LOGI(TAG, "panel up via BSP, render %dx%d -> %dx%d",
+    ESP_LOGI(TAG, "panel up via BSP (%dx%d native portrait), "
+             "render %dx%d -> %dx%d landscape",
+             BSP_LCD_H_RES, BSP_LCD_V_RES,
              RENDER_W, RENDER_H, TAB5_PANEL_W, TAB5_PANEL_H);
 #else
     ESP_LOGW(TAG, "BSP disabled: display stub (headless). "
@@ -88,15 +88,43 @@ framebuffer_t display_back_buffer(void) {
     return fb;
 }
 
-static void cpu_upscale_2x(const uint16_t *src, uint16_t *dst) {
-    for (int y = 0; y < RENDER_H; y++) {
-        uint16_t *row0 = dst + (size_t)(2 * y) * TAB5_PANEL_W;
-        uint16_t *row1 = row0 + TAB5_PANEL_W;
-        const uint16_t *srow = src + (size_t)y * RENDER_W;
-        for (int x = 0; x < RENDER_W; x++) {
-            uint16_t px = srow[x];
-            row0[2 * x] = px; row0[2 * x + 1] = px;
-            row1[2 * x] = px; row1[2 * x + 1] = px;
+/* The Tab5 panel is natively portrait (BSP_LCD_H_RES x BSP_LCD_V_RES =
+ * 720 x 1280); the game is landscape (TAB5_PANEL_W x TAB5_PANEL_H =
+ * 1280 x 720). Presenting rotates by 90 degrees. Which way depends on
+ * how the unit is laid down; flip TAB5_ROTATE_CCW if the image comes
+ * out upside down. CCW=1 confirmed correct on hardware. */
+#ifndef TAB5_ROTATE_CCW
+#define TAB5_ROTATE_CCW 1
+#endif
+#define TAB5_NATIVE_W TAB5_PANEL_H   /* 720 */
+#define TAB5_NATIVE_H TAB5_PANEL_W   /* 1280 */
+#if TAB5_ROTATE_CCW
+#define TAB5_PPA_ROTATION PPA_SRM_ROTATION_ANGLE_90
+#else
+#define TAB5_PPA_ROTATION PPA_SRM_ROTATION_ANGLE_270
+#endif
+
+/* CPU fallback: scale RENDER_W x RENDER_H to the panel (nearest
+ * neighbour, any integer-or-not ratio) and rotate into the native
+ * portrait buffer, matching the PPA rotation direction (CCW = landscape
+ * pixel (x, y) lands at native (y, W-1-x)). */
+static void cpu_upscale_rotate(const uint16_t *src, uint16_t *dst) {
+    for (int ny = 0; ny < TAB5_NATIVE_H; ny++) {
+        uint16_t *drow = dst + (size_t)ny * TAB5_NATIVE_W;
+#if TAB5_ROTATE_CCW
+        int lx = TAB5_PANEL_W - 1 - ny;
+#else
+        int lx = ny;
+#endif
+        int sx = lx * RENDER_W / TAB5_PANEL_W;
+        for (int nx = 0; nx < TAB5_NATIVE_W; nx++) {
+#if TAB5_ROTATE_CCW
+            int ly = nx;
+#else
+            int ly = TAB5_PANEL_H - 1 - nx;
+#endif
+            int sy = ly * RENDER_H / TAB5_PANEL_H;
+            drow[nx] = src[(size_t)sy * RENDER_W + sx];
         }
     }
 }
@@ -112,7 +140,10 @@ void display_present(void) {
      * in use; the copy path below is correct but costs bandwidth. */
     static uint16_t *panel_fb = NULL;
     if (!panel_fb) {
-        panel_fb = heap_caps_malloc(TAB5_PANEL_W * TAB5_PANEL_H * sizeof(uint16_t),
+        /* PPA (DMA2D) output must be cache-line aligned in address and
+         * size; 128 B covers the P4 L2 line. 720*1280*2 is a multiple. */
+        panel_fb = heap_caps_aligned_alloc(128,
+                                    TAB5_PANEL_W * TAB5_PANEL_H * sizeof(uint16_t),
                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!panel_fb) return;
     }
@@ -127,10 +158,10 @@ void display_present(void) {
                     .srm_cm = PPA_SRM_COLOR_MODE_RGB565 },
             .out = { .buffer = panel_fb,
                      .buffer_size = TAB5_PANEL_W * TAB5_PANEL_H * sizeof(uint16_t),
-                     .pic_w = TAB5_PANEL_W, .pic_h = TAB5_PANEL_H,
+                     .pic_w = TAB5_NATIVE_W, .pic_h = TAB5_NATIVE_H,
                      .block_offset_x = 0, .block_offset_y = 0,
                      .srm_cm = PPA_SRM_COLOR_MODE_RGB565 },
-            .rotation_angle = PPA_SRM_ROTATION_ANGLE_0,
+            .rotation_angle = TAB5_PPA_ROTATION,
             .scale_x = 2.0f, .scale_y = 2.0f,
             .mirror_x = false, .mirror_y = false,
             .rgb_swap = false, .byte_swap = false,
@@ -140,17 +171,11 @@ void display_present(void) {
     }
 #endif
     if (!done) {
-        if (RENDER_W * 2 == TAB5_PANEL_W && RENDER_H * 2 == TAB5_PANEL_H)
-            cpu_upscale_2x(s_fb[s_back], panel_fb);
-        else
-            memcpy(panel_fb, s_fb[s_back],
-                   RENDER_W * RENDER_H * sizeof(uint16_t));
+        cpu_upscale_rotate(s_fb[s_back], panel_fb);
     }
     if (s_panel) {
-        bsp_display_lock(0);
-        esp_lcd_panel_draw_bitmap(s_panel, 0, 0, TAB5_PANEL_W, TAB5_PANEL_H,
+        esp_lcd_panel_draw_bitmap(s_panel, 0, 0, TAB5_NATIVE_W, TAB5_NATIVE_H,
                                   panel_fb);
-        bsp_display_unlock();
     }
 #endif /* CONFIG_TAB5_RACE_USE_BSP */
     s_back ^= 1;

@@ -85,7 +85,9 @@ HID解析、描画ベンチマークを検証する。
 
 ### ファームウェア
 
-ESP-IDF v5.4以降、ターゲット `esp32p4`。
+ESP-IDF v5.4以降（v5.5.2でビルド確認済み）、ターゲット `esp32p4`。
+依存コンポーネントは `firmware/main/idf_component.yml` でバージョン固定している
+（未固定だと `esp_lvgl_port` 2.9系がv5.5.2でコンパイルできない）。
 
 ```sh
 cd firmware

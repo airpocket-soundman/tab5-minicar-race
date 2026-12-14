@@ -1,11 +1,24 @@
 CONFIG_IDF_TARGET="esp32p4"
-# 32 MB octal PSRAM at 200 MHz (framebuffers + course data)
+# Logs and panic output on the USB-C port (USB Serial/JTAG)
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# Tab5: 16 MB flash, custom partition table (4 MB factory app)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+# 32 MB PSRAM (ESP32-P4: 16-line/hex mode) at 200 MHz (framebuffers + course data)
 CONFIG_SPIRAM=y
-CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_MODE_HEX=y
 CONFIG_SPIRAM_SPEED_200M=y
 CONFIG_SPIRAM_USE_MALLOC=y
-# CPU at max for software rendering headroom
-CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y
+# CPU clock: left to the IDF default, which is the max the chip allows
+# (360 MHz on ESP32-P4 < rev v3, e.g. Tab5 units with rev v1.3; 400 MHz
+# on rev v3+). Forcing 400 MHz asserts in esp_clk_init on older chips.
+# 1 kHz tick: 60 fps pacing needs ms resolution (IDF default is 100 Hz)
+CONFIG_FREERTOS_HZ=1000
+# LVGL is pulled in by the BSP (not used for game rendering); keep its
+# config buildable: heap from libc malloc, valid assert-handler include.
+CONFIG_LV_USE_CLIB_MALLOC=y
+CONFIG_LV_ASSERT_HANDLER_INCLUDE="stdint.h"
 # Game defaults
 CONFIG_TAB5_RACE_USE_BSP=y
 CONFIG_TAB5_RACE_USE_PPA=y

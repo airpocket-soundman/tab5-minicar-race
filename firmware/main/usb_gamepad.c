@@ -66,20 +66,24 @@ static void hid_device_cb(hid_host_device_handle_t handle,
     if (params.proto == HID_PROTOCOL_KEYBOARD ||
         params.proto == HID_PROTOCOL_MOUSE) return;
 
-    const uint8_t *desc = NULL;
-    size_t desc_len = 0;
-    if (hid_host_get_report_descriptor(handle, &desc, &desc_len) == ESP_OK) {
-        int n = hid_parse_descriptor(desc, (int)desc_len, &s_layout);
-        ESP_LOGI(TAG, "report descriptor: %d fields, report_id=%d",
-                 n, s_layout.report_id);
-        s_layout_ready = n > 0;
-    }
     hid_host_device_config_t cfg = {
         .callback = hid_interface_cb,
         .callback_arg = NULL,
     };
-    if (hid_host_device_open(handle, &cfg) == ESP_OK)
-        hid_host_device_start(handle);
+    if (hid_host_device_open(handle, &cfg) != ESP_OK) return;
+    /* usb_host_hid 1.x: the report descriptor is fetched during open and
+     * returned as a pointer owned by the driver (valid until close). */
+    size_t desc_len = 0;
+    const uint8_t *desc = hid_host_get_report_descriptor(handle, &desc_len);
+    if (desc && desc_len > 0) {
+        int n = hid_parse_descriptor(desc, (int)desc_len, &s_layout);
+        ESP_LOGI(TAG, "report descriptor: %d fields, report_id=%d",
+                 n, s_layout.report_id);
+        s_layout_ready = n > 0;
+    } else {
+        ESP_LOGW(TAG, "no report descriptor; falling back to axis order");
+    }
+    hid_host_device_start(handle);
 }
 
 static void usb_host_task(void *arg) {
